@@ -2381,7 +2381,7 @@ async function getOrCreateClientFolder(parentFolderId, folderName) {
   }
 }
 
-// v2.1: a new client starts in My Drive / Clients (still onboarding). The Hub moves
+// v2.1: a new client starts in My Drive / Clients Waiting to Onboard. The Hub moves
 // it to BioBlue Audits once Client, Admin and Audit are all in. A folder already
 // in BioBlue Audits under this name is reused, as before.
 async function newClientFolder(auditsFolderId, folderName) {
@@ -2391,7 +2391,7 @@ async function newClientFolder(auditsFolderId, folderName) {
   );
   if (!r.ok) throw new Error(`Folder search failed (${r.status}) — Drive session may have expired, try reloading`);
   const found = (await r.json()).files || [];
-  return found.length ? found[0].id : await getOrCreateClientFolder(await getOrCreateClientFolder('root', 'Clients'), folderName);
+  return found.length ? found[0].id : await getOrCreateClientFolder(await getOrCreateClientFolder('root', 'Clients Waiting to Onboard'), folderName);
 }
 
 async function getClientFolderFromRecord(parentFolderId, clientId, fallbackName) {
