@@ -1017,7 +1017,7 @@ function selectAddr(idx) {
       for (let i = 0; i < se.options.length; i++) {
         if (se.options[i].value === sc) { se.selectedIndex = i; break; }
       }
-      updateProgress();
+      generateSiteName(); generateTrackpodName(); updateProgress();
     }
   );
 }
@@ -1045,6 +1045,7 @@ function getGPS() {
       const sm = { 'Western Australia':'WA','New South Wales':'NSW','Victoria':'VIC','Queensland':'QLD','South Australia':'SA','Tasmania':'TAS','Northern Territory':'NT','Australian Capital Territory':'ACT' };
       const se = document.getElementById('state'); const sc = sm[a.state] || '';
       for (let i = 0; i < se.options.length; i++) { if (se.options[i].value === sc) { se.selectedIndex = i; break; } }
+      generateSiteName(); generateTrackpodName(); updateProgress();
       st.textContent = `✅ Address filled (±${Math.round(ac)}m) — verify`; st.style.color = 'var(--green)';
     } catch(e) { st.textContent = '⚠️ Could not resolve address'; st.style.color = '#e67e22'; }
   }, () => { st.textContent = '❌ Could not get location'; st.style.color = 'var(--red)'; }, { enableHighAccuracy:true, timeout:15000 });
@@ -1607,7 +1608,7 @@ function repairClientRecordsHeaders(wb) {
   console.log('Repaired Client Records headers — added:', missing);
 }
 
-async function createClientRecord(d, folderId, existingClientId) {
+async function createClientRecord(d, folderId, existingClientId, clientFolderId) {
   const fileId = await getAdminSheetId(folderId);
   if (!fileId) { console.warn('Could not get admin sheet'); return null; }
   const dl = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, { headers:{ Authorization:`Bearer ${gdriveToken}` } });
@@ -1703,6 +1704,7 @@ async function createClientRecord(d, folderId, existingClientId) {
   // Record Status — only set on brand-new records; never overwrite on update
   // (preserves "Client" status if Admin/Audit/Packaged already converted this record)
   if (!isUpdate) set('Record Status', 'Prospect');
+  if (!isUpdate) set('Drive Folder ID', clientFolderId);   // v2.1: saved with the record, so no other form has to guess the folder by name
 
   if (isUpdate) {
     // Preserve original creation metadata; append to Notes Log rather than overwrite
@@ -1908,11 +1910,11 @@ async function uploadAndSend() {
     showToast('📁 Preparing client folder...');
     const clientFolderId = existingClientId
       ? await getClientFolderFromRecord(folderId, existingClientId, clientFolderName)
-      : await getOrCreateClientFolder(folderId, clientFolderName);
+      : await newClientFolder(folderId, clientFolderName);
 
     // Create or update client record FIRST — gives us the doc counter for the PDF header
     showToast('📊 Saving client record...');
-    const result = await createClientRecord(d, folderId, existingClientId);
+    const result = await createClientRecord(d, folderId, existingClientId, clientFolderId);
     if (!result) throw new Error('Could not save client record');
     const { newId, docCount, isUpdate } = result;
     d.docRef = newId + (docCount ? '-' + docCount : '');
@@ -2290,6 +2292,18 @@ async function fetchClientDetails(clientId) {
       }
     }
 
+    // v2.1: records made by the Tracker have no Site Name / Trackpod Name yet
+    if (!get('Site Name')) generateSiteName();
+    if (!get('Trackpod Name')) generateTrackpodName();
+
+    // v2.1: keep the record's own BDM instead of the Michael default. Not for a
+    // quick note (author = whoever is logging it), a BDM already picked, or ex-staff.
+    const _recBdm = Object.keys(BDM_MAP).find(n => n !== 'Derek Page' && BDM_MAP[n].email === get('BDM Email').trim().toLowerCase());
+    if (_recBdm && new URLSearchParams(window.location.search).get('mode') !== 'update' && document.getElementById('bdmName').value === 'Michael Hodnett') {
+      document.getElementById('bdmNameTop').value = _recBdm;
+      syncBDM(_recBdm);
+    }
+
     const nameEl = document.getElementById('bannerClientName');
     if (nameEl) nameEl.textContent = get('Billing Entity') || clientId;
 
@@ -2367,6 +2381,19 @@ async function getOrCreateClientFolder(parentFolderId, folderName) {
   }
 }
 
+// v2.1: a new client starts in My Drive / Clients (still onboarding). The Hub moves
+// it to BioBlue Audits once Client, Admin and Audit are all in. A folder already
+// in BioBlue Audits under this name is reused, as before.
+async function newClientFolder(auditsFolderId, folderName) {
+  const r = await fetch(
+    `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(`name='${folderName.replace(/'/g,"\\'")}' and '${auditsFolderId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`)}&fields=files(id)`,
+    { headers: { Authorization: `Bearer ${gdriveToken}` } }
+  );
+  if (!r.ok) throw new Error(`Folder search failed (${r.status}) — Drive session may have expired, try reloading`);
+  const found = (await r.json()).files || [];
+  return found.length ? found[0].id : await getOrCreateClientFolder(await getOrCreateClientFolder('root', 'Clients'), folderName);
+}
+
 async function getClientFolderFromRecord(parentFolderId, clientId, fallbackName) {
   // Try to get folder ID from client records spreadsheet
   try {
@@ -2398,7 +2425,7 @@ async function getClientFolderFromRecord(parentFolderId, clientId, fallbackName)
   }
   // Fallback — get or create by name
   if (fallbackName) {
-    return await getOrCreateClientFolder(parentFolderId, fallbackName);
+    return await newClientFolder(parentFolderId, fallbackName);
   }
   return parentFolderId; // Last resort — upload to root
 }
